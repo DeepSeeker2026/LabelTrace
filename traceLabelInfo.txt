@@ -1,0 +1,121 @@
+1. 解析报检二维码（如）：LR|HX|FSAPH21K987-G|||A-2|D260318007|2003N703262B|LG2026030060|9.560|1368.157|20260320
+解析的时候去掉每个字段的收尾空格
+
+发货单号：D260318007
+品名：FSAPH21K987-G
+重量：9.560
+
+2. 根据第1步解析的字段查询标签号信息（一般只有1条信息）
+
+SELECT top 10 d.DeliveryNo as 发货单号, dd.ProductName as 品名, d.CreateDate as 发货时间, dd.LabelQRCode as 标签号, dd.Version as 版本, dd.Weight as 重量, dd.Quantity as 数量  FROM DeliveryDetail dd 
+join Delivery d on d.DeliveryID = dd.DeliveryID WHERE dd.ProductName = 'FSAPH21K987-G' and d.DeliveryNo  = 'D260318007' and dd.Weight = 9.560
+
+追溯结果：
+D260318007	FSAPH21K987-G	2026-03-18 10:14:31.217	2603170835238	A-2	9.560	1368157
+
+
+3. 根据追溯到的标签号：2603170835238，根据下面的逻辑往前追溯，
+如果碰到并包的，让用户展开被并包的具体哪一条标签，再进行追溯，如此直到标签号的第一道工序
+
+        private void btnTraceBack_Click(object sender, EventArgs e)
+        {
+            var selectRows = dgDeliverOrder.SelectedRows;
+
+            if (selectRows == null || selectRows.Count == 0)
+            {
+                MessageBox.Show("请选择需要追溯的记录！");
+                return;
+            }
+
+            var selectIndex = selectRows[0].Index;
+            var deliverOrderDetail = lstData[selectIndex];
+
+            if (!string.IsNullOrEmpty(deliverOrderDetail.LabelQRCode))
+            {
+                // 判断是否为外部标签（首字符为"E"）
+                if (deliverOrderDetail.LabelQRCode.StartsWith("E", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 查询外部标签数据
+                    DataTable dtExternal = processServer.GetExternalMaterialLabelData(deliverOrderDetail.LabelQRCode);
+                    if (dtExternal.Rows.Count == 0)
+                    {
+                        MessageBox.Show("未查询到外部标签相关数据");
+                        return;
+                    }
+                    FrmTraceBack frmTraceBack = new FrmTraceBack(dtExternal);
+                    frmTraceBack.ShowDialog();
+                }
+                else
+                {
+                    // 内部料追溯（原有逻辑）
+                    DataTable dt = processServer.GetWorkDetailInfo(deliverOrderDetail.LabelQRCode);
+                    DataRow dr = dt.Rows[0];
+                    string strOldLabelCode = dr["cOldLabelCode"].ToString();
+                    while (strOldLabelCode != "")
+                    {
+                        bool bIsOnlyEntry = strOldLabelCode.IndexOf(",") == strOldLabelCode.Length - 1;
+                        if (strOldLabelCode.EndsWith(",")) // 并包标签
+                        {
+                            if (bIsOnlyEntry) // 只有一个并包标签号
+                            {
+                                strOldLabelCode = strOldLabelCode.Substring(0, strOldLabelCode.Length - 1);
+                            }
+                            else
+                            {
+                                break; // 多个并包标签号，不再追溯
+                            }
+                        }
+                        DataTable dtSingleEntry = processServer.GetWorkDetailInfo(strOldLabelCode);
+                        dr = dtSingleEntry.Rows[0];
+                        dt.Rows.Add(dr.ItemArray);
+                        strOldLabelCode = dr["cOldLabelCode"].ToString();
+                    }
+
+                    FrmTraceBack frmTraceBack = new FrmTraceBack(dt);
+                    frmTraceBack.ShowDialog();
+                }
+            }
+            else
+            {
+                MessageBox.Show("该记录没有标签二维码，无法追溯");
+            }
+        }
+
+
+        /// <summary>
+        /// 获取外部标签追溯数据
+        /// </summary>
+        /// <param name="labelQRCode">标签二维码</param>
+        /// <returns>外部标签数据</returns>
+        public DataTable GetExternalMaterialLabelData(string labelQRCode)
+        {
+            // 实际实现中需要使用参数化查询防止SQL注入
+            string sql = string.Format(@"SELECT 
+                        extL.NewProductName as 品名, 
+                        extL.ProductRemark as Hub信息, 
+                        extL.Version as 版本, 
+                        extL.PreShipmentDC as DC号, 
+                        extL.Weight as 重量, 
+                        extL.Quantity as 数量, 
+                        extL.LabelID as 机台号, 
+                        extL.QRCode as 原始码, 
+                        extL.LGQRCode as 标签号, 
+                        u.UserName as 收料人 
+                       FROM ExternalMaterialLabelMap extL 
+                       join Users u on extL.CreateUserID = u.UserID 
+                       WHERE extL.LGQRCode = '{0}'
+                       order by extL.CreateDate DESC", labelQRCode);
+
+            return DbHelperSQL.ExecuteDataTable(sql);
+        }
+
+        public DataTable GetWorkDetailInfo(string labelCode)
+        {
+            string sql = string.Format(@"SELECT cOldLabelCode, cLabelCode, cType, a.cRoutingName,d.cRoutingCode,c.cProductName,c.cVersion,a.iWeight,a.iProductRate,a.iQuantity,a.cMchNo,a.cChecker,a.cTechnician,a.cWeigher,a.dDate,cDept,a.cRevisor, a.cGRN FROM
+                                        (SELECT * from WorkDetail wd WHERE cLabelCode = '{0}' and (iDeleted is null or iDeleted != 1) ) as a
+                                        inner join WorkInfo b on a.cWorkId = b.cWorkId
+                                        inner join ProductInfo c on b.cProductId = c.cProductId
+                                        inner join BaseRouting d on d.cRoutingName = a.cRoutingName order by cRoutingCode asc", labelCode);
+
+            return DbHelperSQL.ExecuteDataTable(sql);
+        }
