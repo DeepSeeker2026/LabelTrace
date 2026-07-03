@@ -1087,7 +1087,7 @@ with st.sidebar:
         st.subheader("数据库连接设置")
         st.session_state.db_server = st.text_input("服务器 (Server)", value="1.15.77.161,14330")
         st.session_state.db_name = st.text_input("数据库 (Database)", value="UnisteelINS-1")
-        st.session_state.db_user = st.text_input("用户名 (User)", value="admins")
+        st.session_state.db_user = st.text_input("用户名 (User)", value="")
         st.session_state.db_password = st.text_input("密码 (Password)", type="password", value="")
         
         if st.button("测试连接"):
